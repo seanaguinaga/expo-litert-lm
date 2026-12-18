@@ -45,6 +45,10 @@ const withLiteRTLM: ConfigPlugin<ExpoLiteRTLMPluginProps | void> = (
         (mod.modResults.BGTaskSchedulerPermittedIdentifiers as string[] | undefined) ?? []
       );
       ids.add(BG_TASK_ID);
+      const bundleId = config.ios?.bundleIdentifier;
+      if (bundleId) {
+        ids.add(`${bundleId}.litertlm.continued.*`);
+      }
       mod.modResults.BGTaskSchedulerPermittedIdentifiers = Array.from(ids);
       return mod;
     });

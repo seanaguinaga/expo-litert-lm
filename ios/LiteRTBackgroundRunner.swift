@@ -30,10 +30,39 @@ internal struct BackgroundJobEntry: Codable, Sendable {
   }
 }
 
-/// Manages real iOS background text-job execution using both `UIApplication.beginBackgroundTask`
-/// (for immediate app-backgrounding tests) and `BGProcessingTask` (for OS-scheduled runs).
+internal struct BackgroundCheckpoint: Codable, Sendable {
+  var active: Bool
+  var modelPath: String
+  var backend: String
+  var intervalSeconds: Double
+  var prompts: [String]
+  var nextIndex: Int
+  var completedCount: Int
+  var updatedAtMs: Double
+
+  var dictionary: [String: Any] {
+    [
+      "active": active,
+      "modelPath": modelPath,
+      "backend": backend,
+      "intervalSeconds": intervalSeconds,
+      "prompts": prompts,
+      "nextIndex": nextIndex,
+      "completedCount": completedCount,
+      "updatedAtMs": updatedAtMs,
+    ]
+  }
+}
+
+/// Manages real iOS background text-job execution with disk checkpointing (auto-resume on reopen),
+/// `UIApplication.beginBackgroundTask`, `BGProcessingTask`, and iOS 26+ `BGContinuedProcessingTask`.
 internal final class LiteRTBackgroundRunner: @unchecked Sendable {
   static let taskIdentifier = "com.litertlm.bg-text-loop"
+
+  static var continuedTaskPrefix: String {
+    let bundleID = Bundle.main.bundleIdentifier ?? "com.litertlm.app"
+    return "\(bundleID).litertlm.continued"
+  }
 
   static let defaultPrompts: [String] = [
     "Classify as billing, bug, or feature (one word): 'My invoice charged twice.'",
@@ -47,14 +76,17 @@ internal final class LiteRTBackgroundRunner: @unchecked Sendable {
   private var bgTaskId: UIBackgroundTaskIdentifier = .invalid
   private var isRegistered = false
   private var entries: [BackgroundJobEntry] = []
+  private var checkpoint: BackgroundCheckpoint?
 
   private let logFileURL: URL
+  private let checkpointFileURL: URL
 
   init(modelsDirectory: URL) {
-    self.logFileURL = modelsDirectory
-      .deletingLastPathComponent()
-      .appendingPathComponent("bg-loop-log.json")
-    self.entries = Self.loadPersistedEntries(from: logFileURL)
+    let root = modelsDirectory.deletingLastPathComponent()
+    self.logFileURL = root.appendingPathComponent("bg-loop-log.json")
+    self.checkpointFileURL = root.appendingPathComponent("bg-checkpoint.json")
+    self.entries = Self.loadJSON([BackgroundJobEntry].self, from: logFileURL) ?? []
+    self.checkpoint = Self.loadJSON(BackgroundCheckpoint.self, from: checkpointFileURL)
   }
 
   var isRunning: Bool {
@@ -69,11 +101,35 @@ internal final class LiteRTBackgroundRunner: @unchecked Sendable {
     return entries
   }
 
+  func getCheckpoint() -> BackgroundCheckpoint? {
+    lock.lock()
+    defer { lock.unlock() }
+    return checkpoint
+  }
+
   func clearEntries() {
     lock.lock()
     entries.removeAll()
     lock.unlock()
     try? FileManager.default.removeItem(at: logFileURL)
+  }
+
+  func clearCheckpoint() {
+    lock.lock()
+    checkpoint = nil
+    lock.unlock()
+    try? FileManager.default.removeItem(at: checkpointFileURL)
+  }
+
+  private func saveCheckpoint(_ cp: BackgroundCheckpoint) {
+    lock.lock()
+    checkpoint = cp
+    lock.unlock()
+    if let data = try? JSONEncoder().encode(cp) {
+      let dir = checkpointFileURL.deletingLastPathComponent()
+      try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+      try? data.write(to: checkpointFileURL, options: .atomic)
+    }
   }
 
   func registerBGTaskIfNeeded(
@@ -107,20 +163,116 @@ internal final class LiteRTBackgroundRunner: @unchecked Sendable {
     try BGTaskScheduler.shared.submit(request)
   }
 
+  /// Submits an iOS 26+ `BGContinuedProcessingTask` (with Live Activity progress & optional GPU access).
+  @available(iOS 26.0, *)
+  func startContinuedProcessingTask(
+    title: String,
+    subtitle: String,
+    prompts: [String],
+    backendLabel: String,
+    requestGPU: Bool,
+    runPrompt: @escaping @Sendable (String) async throws -> String,
+    onJob: @escaping @Sendable (BackgroundJobEntry) -> Void
+  ) throws -> String {
+    let effectivePrompts = prompts.isEmpty ? Self.defaultPrompts : prompts
+    let taskID = "\(Self.continuedTaskPrefix).\(UUID().uuidString.prefix(8))"
+
+    BGTaskScheduler.shared.register(forTaskWithIdentifier: taskID, using: nil) { [weak self] task in
+      guard let self, let continuedTask = task as? BGContinuedProcessingTask else {
+        task.setTaskCompleted(success: false)
+        return
+      }
+
+      continuedTask.progress.totalUnitCount = Int64(effectivePrompts.count)
+      continuedTask.progress.completedUnitCount = 0
+
+      let work = Task.detached(priority: .utility) {
+        var succeededAll = true
+        for (idx, prompt) in effectivePrompts.enumerated() {
+          if Task.isCancelled {
+            succeededAll = false
+            break
+          }
+          let appState = await Self.currentAppStateString()
+          let start = Date()
+          let entry: BackgroundJobEntry
+          do {
+            let reply = try await runPrompt(prompt)
+            let ms = Int(Date().timeIntervalSince(start) * 1000)
+            entry = BackgroundJobEntry(
+              jobNumber: self.nextJobNumber(),
+              appState: appState,
+              backend: "\(backendLabel) (continued)",
+              prompt: prompt,
+              output: reply.trimmingCharacters(in: .whitespacesAndNewlines),
+              durationMs: ms,
+              error: nil,
+              timestampMs: Date().timeIntervalSince1970 * 1000
+            )
+          } catch {
+            succeededAll = false
+            let ms = Int(Date().timeIntervalSince(start) * 1000)
+            entry = BackgroundJobEntry(
+              jobNumber: self.nextJobNumber(),
+              appState: appState,
+              backend: "\(backendLabel) (continued)",
+              prompt: prompt,
+              output: "",
+              durationMs: ms,
+              error: error.localizedDescription,
+              timestampMs: Date().timeIntervalSince1970 * 1000
+            )
+          }
+          self.appendEntry(entry)
+          onJob(entry)
+          continuedTask.progress.completedUnitCount = Int64(idx + 1)
+        }
+        continuedTask.setTaskCompleted(success: succeededAll)
+      }
+
+      continuedTask.expirationHandler = {
+        work.cancel()
+      }
+    }
+
+    let request = BGContinuedProcessingTaskRequest(
+      identifier: taskID,
+      title: title,
+      subtitle: subtitle
+    )
+    if requestGPU && BGTaskScheduler.supportedResources.contains(.gpu) {
+      request.requiredResources = .gpu
+    }
+    try BGTaskScheduler.shared.submit(request)
+    return taskID
+  }
+
   func startLoop(
+    modelPath: String,
     intervalSeconds: Double,
     backendLabel: String,
     prompts: [String],
+    startIndex: Int = 0,
     runPrompt: @escaping @Sendable (String) async throws -> String,
     onJob: @escaping @Sendable (BackgroundJobEntry) -> Void
   ) {
-    stopLoop()
+    stopLoop(markInactive: false)
 
     let effectivePrompts = prompts.isEmpty ? Self.defaultPrompts : prompts
     let sleepNs = UInt64(max(0.2, intervalSeconds) * 1_000_000_000)
 
-    // Request iOS background execution time so the loop continues running
-    // immediately after the user backgrounds the app.
+    let initialCP = BackgroundCheckpoint(
+      active: true,
+      modelPath: modelPath,
+      backend: backendLabel,
+      intervalSeconds: intervalSeconds,
+      prompts: effectivePrompts,
+      nextIndex: startIndex,
+      completedCount: getCheckpoint()?.completedCount ?? 0,
+      updatedAtMs: Date().timeIntervalSince1970 * 1000
+    )
+    saveCheckpoint(initialCP)
+
     DispatchQueue.main.async { [weak self] in
       guard let self else { return }
       let id = UIApplication.shared.beginBackgroundTask(withName: "LiteRTLMBackgroundLoop") {
@@ -134,7 +286,7 @@ internal final class LiteRTBackgroundRunner: @unchecked Sendable {
 
     let task = Task.detached(priority: .utility) { [weak self] in
       guard let self else { return }
-      var index = 0
+      var index = startIndex
       while !Task.isCancelled {
         let prompt = effectivePrompts[index % effectivePrompts.count]
         index += 1
@@ -170,6 +322,18 @@ internal final class LiteRTBackgroundRunner: @unchecked Sendable {
         }
 
         self.appendEntry(entry)
+        self.saveCheckpoint(
+          BackgroundCheckpoint(
+            active: true,
+            modelPath: modelPath,
+            backend: backendLabel,
+            intervalSeconds: intervalSeconds,
+            prompts: effectivePrompts,
+            nextIndex: index,
+            completedCount: (self.getCheckpoint()?.completedCount ?? 0) + 1,
+            updatedAtMs: Date().timeIntervalSince1970 * 1000
+          )
+        )
         onJob(entry)
 
         if Task.isCancelled { break }
@@ -183,7 +347,7 @@ internal final class LiteRTBackgroundRunner: @unchecked Sendable {
     lock.unlock()
   }
 
-  func stopLoop() {
+  func stopLoop(markInactive: Bool = true) {
     lock.lock()
     let task = loopTask
     loopTask = nil
@@ -191,6 +355,12 @@ internal final class LiteRTBackgroundRunner: @unchecked Sendable {
 
     task?.cancel()
     endBackgroundTaskIfNeeded()
+
+    if markInactive, var cp = getCheckpoint() {
+      cp.active = false
+      cp.updatedAtMs = Date().timeIntervalSince1970 * 1000
+      saveCheckpoint(cp)
+    }
   }
 
   private func endBackgroundTaskIfNeeded() {
@@ -228,13 +398,9 @@ internal final class LiteRTBackgroundRunner: @unchecked Sendable {
     }
   }
 
-  private static func loadPersistedEntries(from url: URL) -> [BackgroundJobEntry] {
-    guard let data = try? Data(contentsOf: url),
-      let decoded = try? JSONDecoder().decode([BackgroundJobEntry].self, from: data)
-    else {
-      return []
-    }
-    return decoded
+  private static func loadJSON<T: Decodable>(_ type: T.Type, from url: URL) -> T? {
+    guard let data = try? Data(contentsOf: url) else { return nil }
+    return try? JSONDecoder().decode(type, from: data)
   }
 
   @MainActor

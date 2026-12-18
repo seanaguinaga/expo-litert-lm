@@ -105,6 +105,35 @@ export type ScheduleBackgroundTaskOptions = {
   requiresExternalPower?: boolean;
 };
 
+export type BackgroundCheckpoint = {
+  active: boolean;
+  modelPath: string;
+  backend: string;
+  intervalSeconds: number;
+  prompts: string[];
+  nextIndex: number;
+  completedCount: number;
+  updatedAtMs: number;
+};
+
+export type ResumeBackgroundResult = {
+  resumed: boolean;
+  checkpoint?: BackgroundCheckpoint;
+};
+
+export type ContinuedBackgroundTaskOptions = {
+  title?: string;
+  subtitle?: string;
+  prompts?: string[];
+  /** Requests GPU access during iOS 26+ `BGContinuedProcessingTask` if supported. @default true */
+  requestGPU?: boolean;
+};
+
+export type ContinuedBackgroundTaskResult = {
+  supported: boolean;
+  taskIdentifier?: string;
+};
+
 export type ExpoLiteRTLMModuleEvents = {
   onToken: (event: TokenEventPayload) => void;
   onDownloadProgress: (event: DownloadProgressEvent) => void;

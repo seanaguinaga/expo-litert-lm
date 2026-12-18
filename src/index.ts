@@ -2,8 +2,11 @@ import type { EventSubscription } from 'expo-modules-core';
 
 import ExpoLiteRTLMModule from './ExpoLiteRTLMModule';
 import type {
+  BackgroundCheckpoint,
   BackgroundJobEntry,
   BackgroundLoopOptions,
+  ContinuedBackgroundTaskOptions,
+  ContinuedBackgroundTaskResult,
   DownloadedModelInfo,
   DownloadProgressEvent,
   EmbeddingInput,
@@ -12,6 +15,7 @@ import type {
   LoadEmbeddingOptions,
   LoadModelOptions,
   LoadModelResult,
+  ResumeBackgroundResult,
   ScheduleBackgroundTaskOptions,
   SendMessageOptions,
   SendMessageResult,
@@ -114,10 +118,26 @@ export function clearBackgroundLoopLog(): Promise<void> {
   return ExpoLiteRTLMModule.clearBackgroundLoopLog();
 }
 
+export function getBackgroundCheckpoint(): Promise<BackgroundCheckpoint | null> {
+  return ExpoLiteRTLMModule.getBackgroundCheckpoint();
+}
+
+/** Reloads the checkpointed model (if needed) and resumes the loop after an OS kill/reopen. */
+export function resumeBackgroundLoopIfNeeded(): Promise<ResumeBackgroundResult> {
+  return ExpoLiteRTLMModule.resumeBackgroundLoopIfNeeded();
+}
+
 export function scheduleBackgroundTask(
   options?: ScheduleBackgroundTaskOptions
 ): Promise<void> {
   return ExpoLiteRTLMModule.scheduleBackgroundTask(options);
+}
+
+/** iOS 26+: Starts a user-initiated `BGContinuedProcessingTask` with Live Activity progress. */
+export function startContinuedBackgroundTask(
+  options?: ContinuedBackgroundTaskOptions
+): Promise<ContinuedBackgroundTaskResult> {
+  return ExpoLiteRTLMModule.startContinuedBackgroundTask(options);
 }
 
 export function addBackgroundJobListener(

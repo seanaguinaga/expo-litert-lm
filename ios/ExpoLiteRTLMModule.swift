@@ -46,6 +46,13 @@ struct ScheduleBackgroundTaskOptions: Record {
   @Field var requiresExternalPower: Bool = false
 }
 
+struct ContinuedBackgroundTaskOptions: Record {
+  @Field var title: String = "LiteRT-LM Background Jobs"
+  @Field var subtitle: String = "Processing text prompts on-device"
+  @Field var prompts: [String]?
+  @Field var requestGPU: Bool = true
+}
+
 private actor LiteRTState {
   let modelStore = LiteRTModelStore()
   lazy var backgroundRunner = LiteRTBackgroundRunner(modelsDirectory: modelStore.modelsDirectoryURL)
@@ -257,7 +264,8 @@ private actor LiteRTState {
   }
 
   func shutdownAll() async {
-    backgroundRunner.stopLoop()
+    // Keep checkpoint active on OS termination so the app can auto-resume on reopen.
+    backgroundRunner.stopLoop(markInactive: false)
     modelStore.cancelAllDownloads()
     unloadModel()
     await unloadEmbeddingModel()
@@ -422,10 +430,10 @@ public class ExpoLiteRTLMModule: Module {
       }
     }
 
-    // MARK: - Background Text-Job Loop (iOS Background Test)
+    // MARK: - Background Text-Job Loop (iOS Background Test + Checkpoint Auto-Resume)
 
     AsyncFunction("startBackgroundLoop") { (options: BackgroundLoopOptions?) async throws in
-      guard await self.state.engine != nil else {
+      guard let modelPath = await self.state.loadedModelPath else {
         throw ModelNotLoadedException()
       }
       let runner = await self.state.backgroundRunner
@@ -434,6 +442,7 @@ public class ExpoLiteRTLMModule: Module {
       let prompts = options?.prompts ?? []
 
       runner.startLoop(
+        modelPath: modelPath,
         intervalSeconds: interval,
         backendLabel: backendLabel,
         prompts: prompts,
@@ -448,7 +457,7 @@ public class ExpoLiteRTLMModule: Module {
 
     AsyncFunction("stopBackgroundLoop") { () async in
       let runner = await self.state.backgroundRunner
-      runner.stopLoop()
+      runner.stopLoop(markInactive: true)
     }
 
     AsyncFunction("getBackgroundLoopLog") { () async -> [[String: Any]] in
@@ -461,11 +470,75 @@ public class ExpoLiteRTLMModule: Module {
       runner.clearEntries()
     }
 
+    AsyncFunction("getBackgroundCheckpoint") { () async -> [String: Any]? in
+      let runner = await self.state.backgroundRunner
+      return runner.getCheckpoint()?.dictionary
+    }
+
+    AsyncFunction("resumeBackgroundLoopIfNeeded") { () async throws -> [String: Any] in
+      let runner = await self.state.backgroundRunner
+      guard let cp = runner.getCheckpoint(), cp.active else {
+        return ["resumed": false]
+      }
+      if runner.isRunning {
+        return ["resumed": true, "checkpoint": cp.dictionary]
+      }
+
+      // Reload the checkpointed model if iOS terminated the process in the background
+      if await self.state.loadedModelPath != cp.modelPath {
+        var opts = LoadModelOptions()
+        opts.modelPath = cp.modelPath
+        opts.backend = cp.backend == "default" ? nil : cp.backend
+        _ = try await self.state.loadModel(opts)
+      }
+
+      runner.startLoop(
+        modelPath: cp.modelPath,
+        intervalSeconds: cp.intervalSeconds,
+        backendLabel: cp.backend,
+        prompts: cp.prompts,
+        startIndex: cp.nextIndex,
+        runPrompt: { [state = self.state] prompt in
+          try await state.runSingleBackgroundPrompt(prompt)
+        },
+        onJob: { [weak self] entry in
+          self?.sendEvent("onBackgroundJob", entry.dictionary)
+        }
+      )
+      return ["resumed": true, "checkpoint": cp.dictionary]
+    }
+
     AsyncFunction("scheduleBackgroundTask") { (options: ScheduleBackgroundTaskOptions?) async throws in
       let runner = await self.state.backgroundRunner
       try runner.scheduleBGProcessingTask(
         requiresExternalPower: options?.requiresExternalPower ?? false
       )
+    }
+
+    AsyncFunction("startContinuedBackgroundTask") { (options: ContinuedBackgroundTaskOptions?) async throws -> [String: Any] in
+      guard await self.state.engine != nil else {
+        throw ModelNotLoadedException()
+      }
+      if #available(iOS 26.0, *) {
+        let runner = await self.state.backgroundRunner
+        let backendLabel = await self.state.loadedBackendLabel
+        let taskID = try runner.startContinuedProcessingTask(
+          title: options?.title ?? "LiteRT-LM Background Jobs",
+          subtitle: options?.subtitle ?? "Processing text prompts on-device",
+          prompts: options?.prompts ?? [],
+          backendLabel: backendLabel,
+          requestGPU: options?.requestGPU ?? true,
+          runPrompt: { [state = self.state] prompt in
+            try await state.runSingleBackgroundPrompt(prompt)
+          },
+          onJob: { [weak self] entry in
+            self?.sendEvent("onBackgroundJob", entry.dictionary)
+          }
+        )
+        return ["taskIdentifier": taskID, "supported": true]
+      } else {
+        return ["supported": false]
+      }
     }
 
     // MARK: - Embedding Engine

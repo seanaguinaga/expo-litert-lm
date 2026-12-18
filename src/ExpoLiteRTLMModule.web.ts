@@ -1,8 +1,20 @@
 import { NativeModule, registerWebModule } from 'expo';
 
-import type { DownloadedModelInfo, ExpoLiteRTLMModuleEvents } from './ExpoLiteRTLM.types';
+import type {
+  DownloadedModelInfo,
+  ExpoLiteRTLMModuleEvents,
+  LiteRTCapabilities,
+} from './ExpoLiteRTLM.types';
 
 class ExpoLiteRTLMWebModule extends NativeModule<ExpoLiteRTLMModuleEvents> {
+  getCapabilities(): LiteRTCapabilities {
+    return {
+      isSimulator: false,
+      npuSupported: false,
+      supportedBackends: [],
+      npuUnavailableReason: 'expo-litert-lm is only supported on native iOS and Android builds.',
+    };
+  }
   async downloadModel(): Promise<never> {
     throw new Error('expo-litert-lm is only supported on native iOS and Android builds.');
   }

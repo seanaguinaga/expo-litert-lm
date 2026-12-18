@@ -6,6 +6,7 @@ import type {
   DownloadProgressEvent,
   EmbeddingInput,
   EmbeddingResult,
+  LiteRTCapabilities,
   LoadEmbeddingOptions,
   LoadModelOptions,
   LoadModelResult,
@@ -34,6 +35,11 @@ export const LITERT_ANE_MODELS = {
   gemma4E2B_32k: LITERT_MODELS.gemma4E2B_ane_32k,
   embeddingGemma2: LITERT_MODELS.embeddingGemma2,
 } as const;
+
+/** Returns device capabilities including whether Apple Core AI (NPU/ANE) is available. */
+export function getCapabilities(): LiteRTCapabilities {
+  return ExpoLiteRTLMModule.getCapabilities();
+}
 
 export function downloadModel(
   url: string,

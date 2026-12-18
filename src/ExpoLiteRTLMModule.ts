@@ -5,6 +5,7 @@ import type {
   EmbeddingInput,
   EmbeddingResult,
   ExpoLiteRTLMModuleEvents,
+  LiteRTCapabilities,
   LoadEmbeddingOptions,
   LoadModelOptions,
   LoadModelResult,
@@ -13,6 +14,7 @@ import type {
 } from './ExpoLiteRTLM.types';
 
 declare class ExpoLiteRTLMModule extends NativeModule<ExpoLiteRTLMModuleEvents> {
+  getCapabilities(): LiteRTCapabilities;
   downloadModel(url: string, filename: string): Promise<DownloadedModelInfo>;
   cancelDownload(filename: string): Promise<void>;
   deleteModel(filename: string): Promise<void>;

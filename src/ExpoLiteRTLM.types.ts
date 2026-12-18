@@ -1,5 +1,12 @@
 export type LiteRTBackend = 'cpu' | 'gpu' | 'npu';
 
+export type LiteRTCapabilities = {
+  isSimulator: boolean;
+  npuSupported: boolean;
+  supportedBackends: LiteRTBackend[];
+  npuUnavailableReason?: string;
+};
+
 export type DownloadedModelInfo = {
   filename: string;
   path: string;

@@ -29,3 +29,9 @@ internal final class DownloadFailedException: GenericException<String> {
     "Model download failed: \(param)"
   }
 }
+
+internal final class NpuUnavailableException: GenericException<String> {
+  override var reason: String {
+    param
+  }
+}

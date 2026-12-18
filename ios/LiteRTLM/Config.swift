@@ -23,11 +23,14 @@ public enum Backend: Equatable, Hashable, Sendable {
   case cpu(threadCount: Int? = nil)
   /// GPU LiteRT backend.
   case gpu
+  /// NPU LiteRT backend (e.g. Apple Core AI / ANE).
+  case npu
 
   public var rawValue: String {
     switch self {
     case .cpu: return "cpu"
     case .gpu: return "gpu"
+    case .npu: return "npu"
     }
   }
 
@@ -35,6 +38,7 @@ public enum Backend: Equatable, Hashable, Sendable {
     switch rawValue {
     case "cpu": self = .cpu()
     case "gpu": self = .gpu
+    case "npu": self = .npu
     default: return nil
     }
   }

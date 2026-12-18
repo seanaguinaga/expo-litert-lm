@@ -51,13 +51,18 @@ private actor LiteRTState {
     unloadModel()
     try modelStore.ensureDirectories()
 
+    let backend = parseBackend(options.backend)
+    if backend == .npu, let reason = Self.npuUnavailableReason() {
+      throw NpuUnavailableException(reason)
+    }
+
     let resolvedPath = try modelStore.resolveModelPath(options.modelPath)
     let resolvedCacheDir = options.cacheDir ?? modelStore.cacheDirectoryURL.path
 
     let start = Date()
     let config = try EngineConfig(
       modelPath: resolvedPath,
-      backend: parseBackend(options.backend),
+      backend: backend,
       visionBackend: parseBackend(options.visionBackend),
       audioBackend: parseBackend(options.audioBackend),
       maxNumTokens: options.maxNumTokens,
@@ -163,13 +168,18 @@ private actor LiteRTState {
     await unloadEmbeddingModel()
     try modelStore.ensureDirectories()
 
+    let backend = parseBackend(options.backend)
+    if backend == .npu, let reason = Self.npuUnavailableReason() {
+      throw NpuUnavailableException(reason)
+    }
+
     let resolvedPath = try modelStore.resolveModelPath(options.modelPath)
     let resolvedCacheDir = options.cacheDir ?? modelStore.cacheDirectoryURL.path
 
     let start = Date()
     let config = EmbeddingEngineConfig(
       modelPath: resolvedPath,
-      backend: parseBackend(options.backend),
+      backend: backend,
       visionBackend: parseBackend(options.visionBackend),
       audioBackend: parseBackend(options.audioBackend),
       cacheDir: resolvedCacheDir
@@ -244,13 +254,41 @@ private actor LiteRTState {
     case "gpu":
       return .gpu
     case "npu":
-      // LiteRTLM v0.21.0 Swift Backend currently exposes .cpu and .gpu;
-      // returning nil lets the runtime pick the model's compiled default backend
-      // until Apple Core AI .npu is exposed in the Swift enum.
-      return nil
+      return .npu
     default:
       return nil
     }
+  }
+
+  static func npuUnavailableReason() -> String? {
+    #if targetEnvironment(simulator)
+      return "Apple Core AI (NPU/ANE) is not available in the iOS Simulator (CLiteRTLM only enables CPU and GPU on Simulator). Use a GPU/CPU model like Gemma 4 E2B (Metal GPU) in the Simulator, or run on a physical iOS 27+ device for ANE."
+    #else
+      let major = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
+      if major < 27 {
+        return "Apple Core AI (NPU/ANE) requires iOS 27.0 or newer (current device is iOS \(major)). Use a Metal GPU model instead."
+      }
+      return nil
+    #endif
+  }
+
+  static func capabilitiesDictionary() -> [String: Any] {
+    #if targetEnvironment(simulator)
+      let isSimulator = true
+    #else
+      let isSimulator = false
+    #endif
+    let reason = npuUnavailableReason()
+    let npuSupported = reason == nil
+    var dict: [String: Any] = [
+      "isSimulator": isSimulator,
+      "npuSupported": npuSupported,
+      "supportedBackends": npuSupported ? ["cpu", "gpu", "npu"] : ["cpu", "gpu"],
+    ]
+    if let reason {
+      dict["npuUnavailableReason"] = reason
+    }
+    return dict
   }
 
   private func extractText(from message: Message) -> String {
@@ -271,6 +309,10 @@ public class ExpoLiteRTLMModule: Module {
     Name("ExpoLiteRTLM")
 
     Events("onToken", "onDownloadProgress")
+
+    Function("getCapabilities") { () -> [String: Any] in
+      LiteRTState.capabilitiesDictionary()
+    }
 
     OnDestroy {
       let state = self.state

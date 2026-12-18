@@ -85,7 +85,28 @@ export type EmbeddingResult = {
   durationMs: number;
 };
 
+export type BackgroundJobEntry = {
+  jobNumber: number;
+  appState: 'foreground' | 'inactive' | 'background' | 'unknown';
+  backend: string;
+  prompt: string;
+  output: string;
+  durationMs: number;
+  error?: string;
+  timestampMs: number;
+};
+
+export type BackgroundLoopOptions = {
+  intervalSeconds?: number;
+  prompts?: string[];
+};
+
+export type ScheduleBackgroundTaskOptions = {
+  requiresExternalPower?: boolean;
+};
+
 export type ExpoLiteRTLMModuleEvents = {
   onToken: (event: TokenEventPayload) => void;
   onDownloadProgress: (event: DownloadProgressEvent) => void;
+  onBackgroundJob: (event: BackgroundJobEntry) => void;
 };

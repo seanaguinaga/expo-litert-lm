@@ -37,12 +37,23 @@ struct EmbeddingInputRecord: Record {
   @Field var path: String?
 }
 
+struct BackgroundLoopOptions: Record {
+  @Field var intervalSeconds: Double = 1.5
+  @Field var prompts: [String]?
+}
+
+struct ScheduleBackgroundTaskOptions: Record {
+  @Field var requiresExternalPower: Bool = false
+}
+
 private actor LiteRTState {
   let modelStore = LiteRTModelStore()
+  lazy var backgroundRunner = LiteRTBackgroundRunner(modelsDirectory: modelStore.modelsDirectoryURL)
 
   var engine: Engine?
   var conversation: Conversation?
   var loadedModelPath: String?
+  var loadedBackendLabel: String = "default"
 
   var embeddingEngine: EmbeddingEngine?
   var loadedEmbeddingPath: String?
@@ -76,6 +87,7 @@ private actor LiteRTState {
     self.engine = newEngine
     self.conversation = newConversation
     self.loadedModelPath = resolvedPath
+    self.loadedBackendLabel = options.backend ?? "default"
 
     let elapsedMs = Int(Date().timeIntervalSince(start) * 1000)
     return [
@@ -233,7 +245,19 @@ private actor LiteRTState {
     ]
   }
 
+  func runSingleBackgroundPrompt(_ prompt: String) async throws -> String {
+    guard let engine else {
+      throw ModelNotLoadedException()
+    }
+    let conv = try await engine.createConversation()
+    defer { conv.close() }
+    let message = Message(contents: [.text(prompt)], role: .user)
+    let reply = try await conv.sendMessage(message)
+    return extractText(from: reply)
+  }
+
   func shutdownAll() async {
+    backgroundRunner.stopLoop()
     modelStore.cancelAllDownloads()
     unloadModel()
     await unloadEmbeddingModel()
@@ -308,10 +332,32 @@ public class ExpoLiteRTLMModule: Module {
   public func definition() -> ModuleDefinition {
     Name("ExpoLiteRTLM")
 
-    Events("onToken", "onDownloadProgress")
+    Events("onToken", "onDownloadProgress", "onBackgroundJob")
 
     Function("getCapabilities") { () -> [String: Any] in
       LiteRTState.capabilitiesDictionary()
+    }
+
+    OnCreate {
+      let state = self.state
+      Task {
+        let runner = await state.backgroundRunner
+        runner.registerBGTaskIfNeeded { task in
+          let work = Task {
+            do {
+              _ = try await state.runSingleBackgroundPrompt(
+                LiteRTBackgroundRunner.defaultPrompts[0]
+              )
+              task.setTaskCompleted(success: true)
+            } catch {
+              task.setTaskCompleted(success: false)
+            }
+          }
+          task.expirationHandler = {
+            work.cancel()
+          }
+        }
+      }
     }
 
     OnDestroy {
@@ -374,6 +420,52 @@ public class ExpoLiteRTLMModule: Module {
       try await self.state.sendMessage(prompt: prompt, options: options) { [weak self] payload in
         self?.sendEvent("onToken", payload)
       }
+    }
+
+    // MARK: - Background Text-Job Loop (iOS Background Test)
+
+    AsyncFunction("startBackgroundLoop") { (options: BackgroundLoopOptions?) async throws in
+      guard await self.state.engine != nil else {
+        throw ModelNotLoadedException()
+      }
+      let runner = await self.state.backgroundRunner
+      let backendLabel = await self.state.loadedBackendLabel
+      let interval = options?.intervalSeconds ?? 1.5
+      let prompts = options?.prompts ?? []
+
+      runner.startLoop(
+        intervalSeconds: interval,
+        backendLabel: backendLabel,
+        prompts: prompts,
+        runPrompt: { [state = self.state] prompt in
+          try await state.runSingleBackgroundPrompt(prompt)
+        },
+        onJob: { [weak self] entry in
+          self?.sendEvent("onBackgroundJob", entry.dictionary)
+        }
+      )
+    }
+
+    AsyncFunction("stopBackgroundLoop") { () async in
+      let runner = await self.state.backgroundRunner
+      runner.stopLoop()
+    }
+
+    AsyncFunction("getBackgroundLoopLog") { () async -> [[String: Any]] in
+      let runner = await self.state.backgroundRunner
+      return runner.getEntries().map { $0.dictionary }
+    }
+
+    AsyncFunction("clearBackgroundLoopLog") { () async in
+      let runner = await self.state.backgroundRunner
+      runner.clearEntries()
+    }
+
+    AsyncFunction("scheduleBackgroundTask") { (options: ScheduleBackgroundTaskOptions?) async throws in
+      let runner = await self.state.backgroundRunner
+      try runner.scheduleBGProcessingTask(
+        requiresExternalPower: options?.requiresExternalPower ?? false
+      )
     }
 
     // MARK: - Embedding Engine

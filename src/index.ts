@@ -2,6 +2,8 @@ import type { EventSubscription } from 'expo-modules-core';
 
 import ExpoLiteRTLMModule from './ExpoLiteRTLMModule';
 import type {
+  BackgroundJobEntry,
+  BackgroundLoopOptions,
   DownloadedModelInfo,
   DownloadProgressEvent,
   EmbeddingInput,
@@ -10,6 +12,7 @@ import type {
   LoadEmbeddingOptions,
   LoadModelOptions,
   LoadModelResult,
+  ScheduleBackgroundTaskOptions,
   SendMessageOptions,
   SendMessageResult,
   TokenEventPayload,
@@ -93,6 +96,34 @@ export function addTokenListener(
   listener: (event: TokenEventPayload) => void
 ): EventSubscription {
   return ExpoLiteRTLMModule.addListener('onToken', listener);
+}
+
+export function startBackgroundLoop(options?: BackgroundLoopOptions): Promise<void> {
+  return ExpoLiteRTLMModule.startBackgroundLoop(options);
+}
+
+export function stopBackgroundLoop(): Promise<void> {
+  return ExpoLiteRTLMModule.stopBackgroundLoop();
+}
+
+export function getBackgroundLoopLog(): Promise<BackgroundJobEntry[]> {
+  return ExpoLiteRTLMModule.getBackgroundLoopLog();
+}
+
+export function clearBackgroundLoopLog(): Promise<void> {
+  return ExpoLiteRTLMModule.clearBackgroundLoopLog();
+}
+
+export function scheduleBackgroundTask(
+  options?: ScheduleBackgroundTaskOptions
+): Promise<void> {
+  return ExpoLiteRTLMModule.scheduleBackgroundTask(options);
+}
+
+export function addBackgroundJobListener(
+  listener: (event: BackgroundJobEntry) => void
+): EventSubscription {
+  return ExpoLiteRTLMModule.addListener('onBackgroundJob', listener);
 }
 
 export function loadEmbeddingModel(

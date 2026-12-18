@@ -1,6 +1,8 @@
 import { NativeModule, requireNativeModule } from 'expo';
 
 import type {
+  BackgroundJobEntry,
+  BackgroundLoopOptions,
   DownloadedModelInfo,
   EmbeddingInput,
   EmbeddingResult,
@@ -9,6 +11,7 @@ import type {
   LoadEmbeddingOptions,
   LoadModelOptions,
   LoadModelResult,
+  ScheduleBackgroundTaskOptions,
   SendMessageOptions,
   SendMessageResult,
 } from './ExpoLiteRTLM.types';
@@ -25,6 +28,12 @@ declare class ExpoLiteRTLMModule extends NativeModule<ExpoLiteRTLMModuleEvents> 
   resetConversation(): Promise<void>;
   cancelGeneration(): Promise<void>;
   sendMessage(prompt: string, options?: SendMessageOptions): Promise<SendMessageResult>;
+
+  startBackgroundLoop(options?: BackgroundLoopOptions): Promise<void>;
+  stopBackgroundLoop(): Promise<void>;
+  getBackgroundLoopLog(): Promise<BackgroundJobEntry[]>;
+  clearBackgroundLoopLog(): Promise<void>;
+  scheduleBackgroundTask(options?: ScheduleBackgroundTaskOptions): Promise<void>;
 
   loadEmbeddingModel(options: LoadEmbeddingOptions): Promise<LoadModelResult>;
   unloadEmbeddingModel(): Promise<void>;

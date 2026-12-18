@@ -2,6 +2,8 @@ import type { EventSubscription } from 'expo-modules-core';
 
 import ExpoLiteRTLMModule from './ExpoLiteRTLMModule';
 import type {
+  DownloadedModelInfo,
+  DownloadProgressEvent,
   EmbeddingInput,
   EmbeddingResult,
   LoadEmbeddingOptions,
@@ -14,15 +16,49 @@ import type {
 
 export * from './ExpoLiteRTLM.types';
 
-/** Official Hugging Face URLs for LiteRT-LM Core AI / ANE models. */
-export const LITERT_ANE_MODELS = {
-  gemma4E2B_4k:
+/** Official Hugging Face URLs for LiteRT-LM models. */
+export const LITERT_MODELS = {
+  gemma4E2B_gpu:
+    'https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it-gpu.litertlm',
+  gemma4E2B_ane_4k:
     'https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it_coreai_4k.litertlm',
-  gemma4E2B_32k:
+  gemma4E2B_ane_32k:
     'https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it_coreai_4k_32k.litertlm',
   embeddingGemma2:
     'https://huggingface.co/litert-community/embeddinggemma-2-740m-litert-lm/resolve/main/embeddinggemma-2-740m_coreai.litertlm',
 } as const;
+
+/** @deprecated Use `LITERT_MODELS` instead. */
+export const LITERT_ANE_MODELS = {
+  gemma4E2B_4k: LITERT_MODELS.gemma4E2B_ane_4k,
+  gemma4E2B_32k: LITERT_MODELS.gemma4E2B_ane_32k,
+  embeddingGemma2: LITERT_MODELS.embeddingGemma2,
+} as const;
+
+export function downloadModel(
+  url: string,
+  filename: string
+): Promise<DownloadedModelInfo> {
+  return ExpoLiteRTLMModule.downloadModel(url, filename);
+}
+
+export function cancelDownload(filename: string): Promise<void> {
+  return ExpoLiteRTLMModule.cancelDownload(filename);
+}
+
+export function deleteModel(filename: string): Promise<void> {
+  return ExpoLiteRTLMModule.deleteModel(filename);
+}
+
+export function listDownloadedModels(): Promise<DownloadedModelInfo[]> {
+  return ExpoLiteRTLMModule.listDownloadedModels();
+}
+
+export function addDownloadProgressListener(
+  listener: (event: DownloadProgressEvent) => void
+): EventSubscription {
+  return ExpoLiteRTLMModule.addListener('onDownloadProgress', listener);
+}
 
 export function loadModel(options: LoadModelOptions): Promise<LoadModelResult> {
   return ExpoLiteRTLMModule.loadModel(options);

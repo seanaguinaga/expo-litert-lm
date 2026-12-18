@@ -1,7 +1,22 @@
 export type LiteRTBackend = 'cpu' | 'gpu' | 'npu';
 
+export type DownloadedModelInfo = {
+  filename: string;
+  path: string;
+  sizeBytes: number;
+};
+
+export type DownloadProgressEvent = {
+  filename: string;
+  bytesWritten: number;
+  totalBytes: number;
+  /** Fraction from `0` to `1`. */
+  progress: number;
+  bytesPerSecond: number;
+};
+
 export type LoadModelOptions = {
-  /** Absolute local file path to a `.litertlm` model file (e.g. from `expo-file-system`). */
+  /** Managed filename (from `downloadModel`) OR an absolute local file path to a `.litertlm` file. */
   modelPath: string;
   /** Primary text decoder backend. Defaults to the model's compiled default. */
   backend?: LiteRTBackend;
@@ -11,7 +26,7 @@ export type LoadModelOptions = {
   audioBackend?: LiteRTBackend;
   /** Maximum KV-cache token capacity (e.g. `4096` or `32768`). */
   maxNumTokens?: number;
-  /** Optional writable cache directory for compiled graphs. */
+  /** Optional writable cache directory for compiled graphs. Defaults to `Library/Caches/LiteRTLM`. */
   cacheDir?: string;
 };
 
@@ -22,7 +37,7 @@ export type LoadModelResult = {
 
 export type MessageAttachment = {
   type: 'image' | 'audio';
-  /** Absolute local file path to the image or audio file. */
+  /** Absolute local file path (or `file://` URI) to the image or audio file. */
   path: string;
 };
 
@@ -44,6 +59,7 @@ export type SendMessageResult = {
 };
 
 export type LoadEmbeddingOptions = {
+  /** Managed filename (from `downloadModel`) OR an absolute local file path. */
   modelPath: string;
   backend?: LiteRTBackend;
   visionBackend?: LiteRTBackend;
@@ -64,4 +80,5 @@ export type EmbeddingResult = {
 
 export type ExpoLiteRTLMModuleEvents = {
   onToken: (event: TokenEventPayload) => void;
+  onDownloadProgress: (event: DownloadProgressEvent) => void;
 };

@@ -1,8 +1,16 @@
 import { NativeModule, registerWebModule } from 'expo';
 
-import type { ExpoLiteRTLMModuleEvents } from './ExpoLiteRTLM.types';
+import type { DownloadedModelInfo, ExpoLiteRTLMModuleEvents } from './ExpoLiteRTLM.types';
 
 class ExpoLiteRTLMWebModule extends NativeModule<ExpoLiteRTLMModuleEvents> {
+  async downloadModel(): Promise<never> {
+    throw new Error('expo-litert-lm is only supported on native iOS and Android builds.');
+  }
+  async cancelDownload(): Promise<void> {}
+  async deleteModel(): Promise<void> {}
+  async listDownloadedModels(): Promise<DownloadedModelInfo[]> {
+    return [];
+  }
   async loadModel(): Promise<never> {
     throw new Error('expo-litert-lm is only supported on native iOS and Android builds.');
   }

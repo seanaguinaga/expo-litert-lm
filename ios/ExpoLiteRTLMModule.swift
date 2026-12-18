@@ -3,6 +3,7 @@ import Foundation
 import LiteRTLM
 
 struct LoadModelOptions: Record {
+  /// Absolute file path OR a managed filename downloaded via `downloadModel()`.
   @Field var modelPath: String = ""
   @Field var backend: String?
   @Field var visionBackend: String?
@@ -22,6 +23,7 @@ struct SendMessageOptions: Record {
 }
 
 struct LoadEmbeddingOptions: Record {
+  /// Absolute file path OR a managed filename downloaded via `downloadModel()`.
   @Field var modelPath: String = ""
   @Field var backend: String?
   @Field var visionBackend: String?
@@ -36,6 +38,8 @@ struct EmbeddingInputRecord: Record {
 }
 
 private actor LiteRTState {
+  let modelStore = LiteRTModelStore()
+
   var engine: Engine?
   var conversation: Conversation?
   var loadedModelPath: String?
@@ -45,15 +49,19 @@ private actor LiteRTState {
 
   func loadModel(_ options: LoadModelOptions) async throws -> [String: Any] {
     unloadModel()
+    try modelStore.ensureDirectories()
+
+    let resolvedPath = try modelStore.resolveModelPath(options.modelPath)
+    let resolvedCacheDir = options.cacheDir ?? modelStore.cacheDirectoryURL.path
 
     let start = Date()
     let config = try EngineConfig(
-      modelPath: options.modelPath,
+      modelPath: resolvedPath,
       backend: parseBackend(options.backend),
       visionBackend: parseBackend(options.visionBackend),
       audioBackend: parseBackend(options.audioBackend),
       maxNumTokens: options.maxNumTokens,
-      cacheDir: options.cacheDir
+      cacheDir: resolvedCacheDir
     )
 
     let newEngine = Engine(engineConfig: config)
@@ -62,11 +70,11 @@ private actor LiteRTState {
 
     self.engine = newEngine
     self.conversation = newConversation
-    self.loadedModelPath = options.modelPath
+    self.loadedModelPath = resolvedPath
 
     let elapsedMs = Int(Date().timeIntervalSince(start) * 1000)
     return [
-      "modelPath": options.modelPath,
+      "modelPath": resolvedPath,
       "loadTimeMs": elapsedMs,
     ]
   }
@@ -80,11 +88,7 @@ private actor LiteRTState {
 
   func resetConversation() async throws {
     guard let engine else {
-      throw NSError(
-        domain: "ExpoLiteRTLM",
-        code: 1,
-        userInfo: [NSLocalizedDescriptionKey: "No model is currently loaded."]
-      )
+      throw ModelNotLoadedException()
     }
     conversation?.close()
     conversation = try await engine.createConversation()
@@ -100,21 +104,18 @@ private actor LiteRTState {
     onToken: @escaping @Sendable ([String: Any]) -> Void
   ) async throws -> [String: Any] {
     guard let conversation else {
-      throw NSError(
-        domain: "ExpoLiteRTLM",
-        code: 1,
-        userInfo: [NSLocalizedDescriptionKey: "No model is currently loaded. Call loadModel() first."]
-      )
+      throw ModelNotLoadedException()
     }
 
     var parts: [Content] = []
     if let attachments = options?.attachments {
       for att in attachments {
+        let resolvedPath = normalizeLocalPath(att.path)
         switch att.type.lowercased() {
         case "audio":
-          parts.append(.audioFile(att.path))
+          parts.append(.audioFile(resolvedPath))
         default:
-          parts.append(.imageFile(att.path))
+          parts.append(.imageFile(resolvedPath))
         }
       }
     }
@@ -160,25 +161,29 @@ private actor LiteRTState {
 
   func loadEmbeddingModel(_ options: LoadEmbeddingOptions) async throws -> [String: Any] {
     await unloadEmbeddingModel()
+    try modelStore.ensureDirectories()
+
+    let resolvedPath = try modelStore.resolveModelPath(options.modelPath)
+    let resolvedCacheDir = options.cacheDir ?? modelStore.cacheDirectoryURL.path
 
     let start = Date()
     let config = EmbeddingEngineConfig(
-      modelPath: options.modelPath,
+      modelPath: resolvedPath,
       backend: parseBackend(options.backend),
       visionBackend: parseBackend(options.visionBackend),
       audioBackend: parseBackend(options.audioBackend),
-      cacheDir: options.cacheDir
+      cacheDir: resolvedCacheDir
     )
 
     let newEngine = EmbeddingEngine(config: config)
     try await newEngine.initialize()
 
     self.embeddingEngine = newEngine
-    self.loadedEmbeddingPath = options.modelPath
+    self.loadedEmbeddingPath = resolvedPath
 
     let elapsedMs = Int(Date().timeIntervalSince(start) * 1000)
     return [
-      "modelPath": options.modelPath,
+      "modelPath": resolvedPath,
       "loadTimeMs": elapsedMs,
     ]
   }
@@ -191,20 +196,16 @@ private actor LiteRTState {
 
   func computeEmbedding(_ inputs: [EmbeddingInputRecord]) async throws -> [String: Any] {
     guard let embeddingEngine else {
-      throw NSError(
-        domain: "ExpoLiteRTLM",
-        code: 2,
-        userInfo: [NSLocalizedDescriptionKey: "No embedding model loaded. Call loadEmbeddingModel() first."]
-      )
+      throw EmbeddingModelNotLoadedException()
     }
 
     var contents: [Content] = []
     for item in inputs {
       switch item.type.lowercased() {
       case "image":
-        if let path = item.path { contents.append(.imageFile(path)) }
+        if let path = item.path { contents.append(.imageFile(normalizeLocalPath(path))) }
       case "audio":
-        if let path = item.path { contents.append(.audioFile(path)) }
+        if let path = item.path { contents.append(.audioFile(normalizeLocalPath(path))) }
       default:
         if let text = item.text { contents.append(.text(text)) }
       }
@@ -220,6 +221,19 @@ private actor LiteRTState {
       "dimensions": values.count,
       "durationMs": elapsedMs,
     ]
+  }
+
+  func shutdownAll() async {
+    modelStore.cancelAllDownloads()
+    unloadModel()
+    await unloadEmbeddingModel()
+  }
+
+  private func normalizeLocalPath(_ raw: String) -> String {
+    if raw.hasPrefix("file://"), let url = URL(string: raw) {
+      return url.path
+    }
+    return raw
   }
 
   private func parseBackend(_ name: String?) -> Backend? {
@@ -256,10 +270,50 @@ public class ExpoLiteRTLMModule: Module {
   public func definition() -> ModuleDefinition {
     Name("ExpoLiteRTLM")
 
-    Events("onToken")
+    Events("onToken", "onDownloadProgress")
+
+    OnDestroy {
+      let state = self.state
+      Task {
+        await state.shutdownAll()
+      }
+    }
+
+    // MARK: - Native Model Download & Storage
+
+    AsyncFunction("downloadModel") { (url: String, filename: String) async throws -> [String: Any] in
+      let info = try await self.state.modelStore.downloadModel(
+        from: url,
+        filename: filename
+      ) { [weak self] payload in
+        self?.sendEvent("onDownloadProgress", payload.dictionary)
+      }
+      return info.dictionary
+    }
+
+    AsyncFunction("cancelDownload") { (filename: String) in
+      self.state.modelStore.cancelDownload(filename: filename)
+    }
+
+    AsyncFunction("deleteModel") { (filename: String) async throws in
+      let targetPath = self.state.modelStore.modelURL(forFilename: filename).path
+      if await self.state.loadedModelPath == targetPath {
+        await self.state.unloadModel()
+      }
+      if await self.state.loadedEmbeddingPath == targetPath {
+        await self.state.unloadEmbeddingModel()
+      }
+      try self.state.modelStore.deleteModel(filename: filename)
+    }
+
+    AsyncFunction("listDownloadedModels") { () -> [[String: Any]] in
+      self.state.modelStore.listDownloadedModels().map { $0.dictionary }
+    }
+
+    // MARK: - LLM Engine & Streaming Conversation
 
     AsyncFunction("loadModel") { (options: LoadModelOptions) async throws -> [String: Any] in
-      return try await self.state.loadModel(options)
+      try await self.state.loadModel(options)
     }
 
     AsyncFunction("unloadModel") { () async in
@@ -275,13 +329,15 @@ public class ExpoLiteRTLMModule: Module {
     }
 
     AsyncFunction("sendMessage") { (prompt: String, options: SendMessageOptions?) async throws -> [String: Any] in
-      return try await self.state.sendMessage(prompt: prompt, options: options) { [weak self] payload in
+      try await self.state.sendMessage(prompt: prompt, options: options) { [weak self] payload in
         self?.sendEvent("onToken", payload)
       }
     }
 
+    // MARK: - Embedding Engine
+
     AsyncFunction("loadEmbeddingModel") { (options: LoadEmbeddingOptions) async throws -> [String: Any] in
-      return try await self.state.loadEmbeddingModel(options)
+      try await self.state.loadEmbeddingModel(options)
     }
 
     AsyncFunction("unloadEmbeddingModel") { () async in
@@ -289,7 +345,7 @@ public class ExpoLiteRTLMModule: Module {
     }
 
     AsyncFunction("computeEmbedding") { (inputs: [EmbeddingInputRecord]) async throws -> [String: Any] in
-      return try await self.state.computeEmbedding(inputs)
+      try await self.state.computeEmbedding(inputs)
     }
   }
 }

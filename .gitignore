@@ -6,3 +6,5 @@ plugin/build/
 example/ios/
 example/android/
 example/.expo/
+
+.build/

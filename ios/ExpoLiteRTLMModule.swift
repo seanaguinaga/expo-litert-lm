@@ -47,7 +47,7 @@ private actor LiteRTState {
     unloadModel()
 
     let start = Date()
-    let config = EngineConfig(
+    let config = try EngineConfig(
       modelPath: options.modelPath,
       backend: parseBackend(options.backend),
       visionBackend: parseBackend(options.visionBackend),
@@ -120,7 +120,7 @@ private actor LiteRTState {
     }
     parts.append(.text(prompt))
 
-    let message = Message(role: .user, contents: Contents(parts))
+    let message = Message(contents: parts, role: .user)
     let start = Date()
     var accumulated = ""
     var finalFinishReason: String?

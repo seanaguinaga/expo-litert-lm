@@ -11,6 +11,7 @@
     "plugin/build",
     "app.plugin.js",
     "expo-module.config.json",
+    "Package.swift",
     "spm.config.json",
     "LICENSE",
     "README.md"

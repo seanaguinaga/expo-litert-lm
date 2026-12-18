@@ -1,0 +1,68 @@
+{
+  "name": "expo-litert-lm",
+  "version": "0.1.0",
+  "description": "Expo Module for Google AI Edge LiteRT-LM on-device LLMs and multimodal embeddings via Swift Package Manager",
+  "main": "build/index.js",
+  "types": "build/index.d.ts",
+  "files": [
+    "build",
+    "ios",
+    "android",
+    "plugin/build",
+    "app.plugin.js",
+    "expo-module.config.json",
+    "spm.config.json",
+    "LICENSE",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc && tsc -p plugin/tsconfig.json",
+    "build:watch": "node internal/module_scripts/build.js",
+    "clean": "node internal/module_scripts/clean.js && rm -rf plugin/build",
+    "lint": "eslint src/",
+    "test": "node internal/module_scripts/test.js",
+    "prepare": "npm run build",
+    "open:ios": "node internal/module_scripts/open-ios.js",
+    "open:android": "node internal/module_scripts/open-android.js"
+  },
+  "keywords": [
+    "react-native",
+    "expo",
+    "expo-modules",
+    "swift-package-manager",
+    "litert",
+    "litert-lm",
+    "gemma",
+    "on-device-ai",
+    "llm",
+    "embeddings",
+    "apple-neural-engine"
+  ],
+  "repository": "https://github.com/seanaguinaga/expo-litert-lm",
+  "bugs": {
+    "url": "https://github.com/seanaguinaga/expo-litert-lm/issues"
+  },
+  "author": "Sean Aguinaga <sean@aguinaga.dev> (https://github.com/seanaguinaga)",
+  "license": "MIT",
+  "homepage": "https://github.com/seanaguinaga/expo-litert-lm#readme",
+  "dependencies": {},
+  "devDependencies": {
+    "@babel/core": "^7.26.0",
+    "@expo/config-plugins": "^59.0.0",
+    "@types/jest": "^30.0.0",
+    "@types/react": "~19.3.0",
+    "eslint": "~9.39.4",
+    "eslint-config-universe": "^16.1.2",
+    "expo": "^59.0.4",
+    "jest": "^30.0.0",
+    "prettier": "^3.0.0",
+    "react": "19.3.0",
+    "react-native": "0.88.1",
+    "typescript": "~6.0.3"
+  },
+  "peerDependencies": {
+    "expo": ">=59.0.0",
+    "react": "*",
+    "react-native": "*"
+  }
+}

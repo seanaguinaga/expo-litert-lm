@@ -1,0 +1,95 @@
+import type { EventSubscription } from 'expo-modules-core';
+
+import ExpoLiteRTLMModule from './ExpoLiteRTLMModule';
+import type {
+  EmbeddingInput,
+  EmbeddingResult,
+  LoadEmbeddingOptions,
+  LoadModelOptions,
+  LoadModelResult,
+  SendMessageOptions,
+  SendMessageResult,
+  TokenEventPayload,
+} from './ExpoLiteRTLM.types';
+
+export * from './ExpoLiteRTLM.types';
+
+/** Official Hugging Face URLs for LiteRT-LM Core AI / ANE models. */
+export const LITERT_ANE_MODELS = {
+  gemma4E2B_4k:
+    'https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it_coreai_4k.litertlm',
+  gemma4E2B_32k:
+    'https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it_coreai_4k_32k.litertlm',
+  embeddingGemma2:
+    'https://huggingface.co/litert-community/embeddinggemma-2-740m-litert-lm/resolve/main/embeddinggemma-2-740m_coreai.litertlm',
+} as const;
+
+export function loadModel(options: LoadModelOptions): Promise<LoadModelResult> {
+  return ExpoLiteRTLMModule.loadModel(options);
+}
+
+export function unloadModel(): Promise<void> {
+  return ExpoLiteRTLMModule.unloadModel();
+}
+
+export function resetConversation(): Promise<void> {
+  return ExpoLiteRTLMModule.resetConversation();
+}
+
+export function cancelGeneration(): Promise<void> {
+  return ExpoLiteRTLMModule.cancelGeneration();
+}
+
+export function sendMessage(
+  prompt: string,
+  options?: SendMessageOptions
+): Promise<SendMessageResult> {
+  return ExpoLiteRTLMModule.sendMessage(prompt, options);
+}
+
+export function addTokenListener(
+  listener: (event: TokenEventPayload) => void
+): EventSubscription {
+  return ExpoLiteRTLMModule.addListener('onToken', listener);
+}
+
+export function loadEmbeddingModel(
+  options: LoadEmbeddingOptions
+): Promise<LoadModelResult> {
+  return ExpoLiteRTLMModule.loadEmbeddingModel(options);
+}
+
+export function unloadEmbeddingModel(): Promise<void> {
+  return ExpoLiteRTLMModule.unloadEmbeddingModel();
+}
+
+export function computeEmbedding(
+  input: string | EmbeddingInput | EmbeddingInput[]
+): Promise<EmbeddingResult> {
+  const normalized: EmbeddingInput[] =
+    typeof input === 'string'
+      ? [{ type: 'text', text: input }]
+      : Array.isArray(input)
+        ? input
+        : [input];
+  return ExpoLiteRTLMModule.computeEmbedding(normalized);
+}
+
+/** Computes cosine similarity between two equal-length embedding vectors. */
+export function cosineSimilarity(a: number[], b: number[]): number {
+  if (a.length !== b.length || a.length === 0) {
+    throw new Error('Embedding vectors must be non-empty and have the same length.');
+  }
+  let dot = 0;
+  let normA = 0;
+  let normB = 0;
+  for (let i = 0; i < a.length; i++) {
+    dot += a[i] * b[i];
+    normA += a[i] * a[i];
+    normB += b[i] * b[i];
+  }
+  const denom = Math.sqrt(normA) * Math.sqrt(normB);
+  return denom > 0 ? dot / denom : 0;
+}
+
+export default ExpoLiteRTLMModule;

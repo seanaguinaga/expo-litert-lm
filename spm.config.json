@@ -1,0 +1,39 @@
+{
+  "products": [
+    {
+      "name": "ExpoLiteRTLM",
+      "podName": "ExpoLiteRTLM",
+      "platforms": ["iOS(\"16.4\")"],
+      "externalDependencies": [
+        "ReactNativeDependencies",
+        "React",
+        "Hermes",
+        "expo-modules-core/ExpoModulesCore"
+      ],
+      "spmPackages": [
+        {
+          "url": "https://github.com/google-ai-edge/LiteRT-LM.git",
+          "productName": "LiteRTLM",
+          "version": {
+            "from": "0.21.0"
+          }
+        }
+      ],
+      "swiftLanguageVersions": ["6"],
+      "targets": [
+        {
+          "type": "swift",
+          "name": "ExpoLiteRTLM",
+          "dependencies": [
+            "ReactNativeDependencies",
+            "React",
+            "Hermes",
+            "expo-modules-core/ExpoModulesCore",
+            "LiteRTLM"
+          ],
+          "linkedFrameworks": ["Foundation", "Metal"]
+        }
+      ]
+    }
+  ]
+}
